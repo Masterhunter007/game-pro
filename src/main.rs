@@ -971,4 +971,216 @@ impl eframe::App for GameProApp {
                         ui.columns(2, |cols| {
                             ios_card(&mut cols[0], self.theme, |ui| {
                                 ui.strong("ECUALIZADOR DE 7 BANDAS");
-    
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_value(&mut self.eq_preset, EqPreset::FpsPasos, "FPS / Pasos").clicked() {
+                                        self.eq_bands = [0.0, 2.0, -1.0, -2.0, 2.5, 5.0, 3.0];
+                                    }
+                                    if ui.selectable_value(&mut self.eq_preset, EqPreset::MundoAbierto, "Mundo Abierto").clicked() {
+                                        self.eq_bands = [4.0, 3.0, 1.0, 0.0, 1.0, 2.5, 3.0];
+                                    }
+                                    if ui.selectable_value(&mut self.eq_preset, EqPreset::ChatClaro, "Chat Claro").clicked() {
+                                        self.eq_bands = [-4.0, -2.0, 2.0, 4.5, 3.0, -1.0, -2.0];
+                                    }
+                                });
+                                ui.add_space(6.0);
+                                let labels = ["60Hz", "150Hz", "400Hz", "1kHz", "2.5kHz", "6kHz", "15kHz"];
+                                for (i, lbl) in labels.iter().enumerate() {
+                                    ui.add(egui::Slider::new(&mut self.eq_bands[i], -12.0..=12.0).text(*lbl).suffix(" dB"));
+                                }
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.strong("MEZCLADOR GAME VS CHAT");
+                                ui.add_space(6.0);
+                                ui.add(egui::Slider::new(&mut self.vol_game, 0.0..=100.0).text("Juego").suffix("%"));
+                                ui.add(egui::Slider::new(&mut self.vol_discord, 0.0..=100.0).text("Discord / Chat").suffix("%"));
+                                ui.checkbox(&mut self.duck_on_voice, "Duck-on-Voice (-12 dB al hablar)");
+                                ui.checkbox(&mut self.noise_suppression, "Supresión de ruido en micrófono");
+                                ui.checkbox(&mut self.smart_noise_gate, "Puerta de ruido inteligente");
+                                ui.separator();
+                                ui.strong("WIDGET MULTIMEDIA (CONTROL REAL)");
+                                ui.horizontal(|ui| {
+                                    if ui.button("⏮").clicked() {
+                                        #[cfg(target_os = "windows")]
+                                        send_media_key(0xB1);
+                                    }
+                                    if ui.button(if self.media_playing { "⏸ Pausar" } else { "▶ Reproducir" }).clicked() {
+                                        #[cfg(target_os = "windows")]
+                                        send_media_key(0xB3);
+                                        self.media_playing = !self.media_playing;
+                                    }
+                                    if ui.button("⏭").clicked() {
+                                        #[cfg(target_os = "windows")]
+                                        send_media_key(0xB0);
+                                    }
+                                    if ui.button("🔇").clicked() {
+                                        #[cfg(target_os = "windows")]
+                                        send_media_key(0xAD);
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    if ui.button("🔉 Bajar Vol.").clicked() {
+                                        #[cfg(target_os = "windows")]
+                                        send_media_key(0xAE);
+                                    }
+                                    if ui.button("🔊 Subir Vol.").clicked() {
+                                        #[cfg(target_os = "windows")]
+                                        send_media_key(0xAF);
+                                    }
+                                });
+                            });
+                        });
+                    }
+                    Tab::Captura => {
+                        ui.heading("Captura, Replay y Overlay Flotante");
+                        ui.add_space(10.0);
+                        ios_card(ui, self.theme, |ui| {
+                            ui.checkbox(&mut self.mini_overlay, "Mini Overlay HUD Flotante (Ctrl+Alt+O)");
+                            ui.checkbox(&mut self.ultra_light_rec, "Grabación Ultra-Ligera (ffmpeg)");
+                            ui.add(egui::Slider::new(&mut self.rec_fps, 30..=120).text("FPS de captura"));
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Ruta de clips:");
+                                ui.text_edit_singleline(&mut self.clips_path);
+                            });
+                            ui.add_space(8.0);
+                            if ui.button("Grabar Clip Instantáneo (30s) • Ctrl+Alt+R").clicked() {
+                                self.capture_status_msg = save_instant_clip_windows(&self.clips_path, self.rec_fps);
+                            }
+                            ui.small(&self.capture_status_msg);
+                        });
+                    }
+                    Tab::Biblioteca => {
+                        ui.heading("Biblioteca de Juegos y Lanzador Real");
+                        ui.add_space(8.0);
+                        ios_card(ui, self.theme, |ui| {
+                            ui.checkbox(&mut self.auto_apply_profile, "Detectar juego y aplicar perfil al iniciar");
+                            ui.checkbox(&mut self.block_notifs, "Bloquear notificaciones durante la partida");
+                            ui.separator();
+                            ui.strong("Agregar juego real (.exe):");
+                            ui.horizontal(|ui| {
+                                ui.text_edit_singleline(&mut self.new_game_name).on_hover_text("Nombre del juego");
+                                ui.text_edit_singleline(&mut self.new_game_exe).on_hover_text("Ruta completa al .exe");
+                                if ui.button("Agregar").clicked() && !self.new_game_name.trim().is_empty() {
+                                    self.games.push(GameEntry {
+                                        name: self.new_game_name.trim().to_string(),
+                                        profile: "Turbo Rust".to_string(),
+                                        exe_path: self.new_game_exe.trim().to_string(),
+                                    });
+                                    self.new_game_name.clear();
+                                    self.new_game_exe.clear();
+                                }
+                            });
+                        });
+                        ui.add_space(10.0);
+                        ui.columns(3, |cols| {
+                            for (i, game) in self.games.iter().enumerate() {
+                                ios_card(&mut cols[i % 3], self.theme, |ui| {
+                                    ui.strong(&game.name);
+                                    ui.small(format!("Perfil: {}", game.profile));
+                                    ui.add_space(6.0);
+                                    if ui.button("Lanzar").clicked() && !game.exe_path.is_empty() {
+                                        let _ = Command::new(&game.exe_path).spawn();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    Tab::Configuracion => {
+                        ui.heading("Configuración General — Ajustes y Preferencias");
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.strong("1. PREFERENCIAS Y APARIENCIA");
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut self.theme, Theme::Negro, "Negro");
+                                    ui.selectable_value(&mut self.theme, Theme::Blanco, "Blanco");
+                                    ui.selectable_value(&mut self.theme, Theme::Gris, "Gris");
+                                });
+                                ui.add_space(6.0);
+                                ui.add(egui::Slider::new(&mut self.ui_scale, 0.9..=1.2).text("Escala UI"));
+                                ui.checkbox(&mut self.start_with_windows, "Iniciar automáticamente con Windows");
+                                ui.checkbox(&mut self.glass_transparency, "Efecto visual de cristal esmerilado");
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.strong("2. ATAJOS GLOBALES ACTIVOS");
+                                ui.add_space(6.0);
+                                ui.label("• Turbo Boost: Ctrl + Alt + T");
+                                ui.label("• Clip 30s: Ctrl + Alt + R");
+                                ui.label("• Overlay HUD: Ctrl + Alt + O");
+                                ui.label("• Liberar RAM: Ctrl + Alt + K");
+                            });
+                        });
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.strong("3. RENDIMIENTO Y ALERTAS");
+                                ui.add_space(6.0);
+                                ui.checkbox(&mut self.auto_clean_30m, "Liberación automática de RAM cada 30 min");
+                                ui.checkbox(&mut self.temp_alert_85c, "Alerta de temperatura (CPU > 85°C)");
+                                ui.checkbox(&mut self.dnd_mode, "Ocultar notificaciones en Modo Turbo");
+                                ui.add(egui::Slider::new(&mut self.bg_fps_limit, 15..=60).text("FPS en segundo plano"));
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.strong("4. ALMACENAMIENTO Y ACERCA DE");
+                                ui.add_space(6.0);
+                                ui.label("Ruta de guardado de clips:");
+                                ui.text_edit_singleline(&mut self.clips_path);
+                                ui.add_space(8.0);
+                                ui.small("Game Pro v2.9 • Native Rust Engine • LTO • Zero GC");
+                                ui.small(&self.simd_detected_info);
+                            });
+                        });
+                    }
+                }
+            });
+        });
+
+        // MINI OVERLAY FLOTANTE REAL (siempre encima del juego)
+        if self.mini_overlay {
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("game_pro_overlay"),
+                egui::ViewportBuilder::default()
+                    .with_title("GamePro HUD")
+                    .with_inner_size([230.0, 52.0])
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_always_on_top()
+                    .with_position([18.0, 18.0]),
+                |ctx, _class| {
+                    egui::CentralPanel::default()
+                        .frame(
+                            egui::Frame::none()
+                                .fill(Color32::from_rgba_unmultiplied(15, 17, 22, 215))
+                                .rounding(Rounding::same(10.0))
+                                .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                                .stroke(Stroke::new(1.0, accent_rust)),
+                        )
+                        .show(ctx, |ui| {
+                            ui.horizontal_centered(|ui| {
+                                ui.strong(egui::RichText::new("PRO").color(accent_rust));
+                                ui.separator();
+                                ui.label(format!("CPU {:.0}%", cpu_usage));
+                                ui.separator();
+                                ui.label(format!("RAM {:.1}G", used_ram_gb));
+                            });
+                        });
+                },
+            );
+        }
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1120.0, 680.0])
+            .with_min_inner_size([880.0, 540.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Game Pro — Rust Engine",
+        options,
+        Box::new(|_cc| Ok(Box::new(GameProApp::default()))),
+    )
+}

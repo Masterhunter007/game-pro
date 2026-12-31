@@ -629,4 +629,346 @@ impl eframe::App for GameProApp {
             self.sys.refresh_cpu_all();
             self.sys.refresh_memory();
             let cpu = self.sys.global_cpu_usage();
-            let ram_gb = self.sys.used_memory() as f64 / 1_073_74
+              let ram_gb = self.sys.used_memory() as f64 / 1_073_741_824.0;
+            let ram_pct = if self.sys.total_memory() > 0 {
+                (self.sys.used_memory() as f64 / self.sys.total_memory() as f64 * 100.0) as f32
+            } else {
+                0.0
+            };
+
+            self.cpu_sum += cpu as f64;
+            self.cpu_samples += 1;
+            if cpu > self.cpu_peak {
+                self.cpu_peak = cpu;
+            }
+            if ram_gb > self.ram_peak_gb {
+                self.ram_peak_gb = ram_gb;
+            }
+
+            let max_points = if self.zero_gc_active { 45 } else { 90 };
+            while self.cpu_history.len() >= max_points {
+                self.cpu_history.pop_front();
+            }
+            while self.ram_history.len() >= max_points {
+                self.ram_history.pop_front();
+            }
+            self.cpu_history.push_back(cpu);
+            self.ram_history.push_back(ram_pct);
+            self.last_refresh = Instant::now();
+        }
+
+        if self.auto_clean_30m && self.last_auto_clean.elapsed().as_secs() >= 1800 {
+            self.rust_status_msg = clean_ram_windows();
+            self.ram_clean_count += 1;
+            self.last_auto_clean = Instant::now();
+        }
+
+        ctx.request_repaint_after(Duration::from_secs_f32(interval.min(0.5)));
+        self.apply_theme(ctx);
+
+        let used_ram_gb = self.sys.used_memory() as f64 / 1_073_741_824.0;
+        let total_ram_gb = self.sys.total_memory() as f64 / 1_073_741_824.0;
+        let cpu_usage = self.sys.global_cpu_usage();
+        let cpu_avg = if self.cpu_samples > 0 {
+            self.cpu_sum / self.cpu_samples as f64
+        } else {
+            0.0
+        };
+        let app_elapsed = self.app_start.elapsed().as_secs();
+        let session_elapsed = self.session_reset.elapsed().as_secs();
+        let pc_uptime = System::uptime();
+        let process_count = self.sys.processes().len();
+
+        let accent_rust = Color32::from_rgb(240, 110, 45);
+        let accent_cyan = Color32::from_rgb(56, 189, 248);
+        let accent_green = Color32::from_rgb(52, 211, 153);
+
+        // BARRA SUPERIOR
+        egui::TopBottomPanel::top("top_bar")
+            .exact_height(46.0)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.strong(egui::RichText::new("GAME PRO").size(16.0).color(accent_rust));
+                    ui.label("• Rust Native Engine v2.9");
+                    ui.separator();
+                    ui.label(format!(
+                        "Sesión: {}  |  CPU: {:.1}%  |  RAM: {:.1}/{:.1} GB",
+                        format_duration(app_elapsed),
+                        cpu_usage,
+                        used_ram_gb,
+                        total_ram_gb
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.selectable_value(&mut self.theme, Theme::Gris, "Gris");
+                        ui.selectable_value(&mut self.theme, Theme::Blanco, "Blanco");
+                        ui.selectable_value(&mut self.theme, Theme::Negro, "Negro");
+                    });
+                });
+            });
+
+        // BARRA LATERAL CON LOS 9 MENÚS
+        egui::SidePanel::left("sidebar")
+            .resizable(false)
+            .exact_width(220.0)
+            .show(ctx, |ui| {
+                ui.add_space(10.0);
+                let items = [
+                    (Tab::Dashboard, "  Dashboard (Inicio)"),
+                    (Tab::EstadoJuego, "  Estado de Juego"),
+                    (Tab::MotorRust, "  Motor Rust & Optimización"),
+                    (Tab::RendimientoTurbo, "  Rendimiento y Turbo"),
+                    (Tab::Red, "  Red y Baja Latencia"),
+                    (Tab::Audio, "  Audio y Multimedia"),
+                    (Tab::Captura, "  Captura y Replay"),
+                    (Tab::Biblioteca, "  Biblioteca de Juegos"),
+                    (Tab::Configuracion, "  Configuración"),
+                ];
+                for (tab, label) in items {
+                    let selected = self.tab == tab;
+                    let btn = egui::SelectableLabel::new(selected, label);
+                    let resp = ui.add_sized([200.0, 30.0], btn);
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        self.tab = tab;
+                    }
+                    ui.add_space(2.0);
+                }
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.add_space(10.0);
+                    ios_card(ui, self.theme, |ui| {
+                        ui.strong(egui::RichText::new("RUST CORE STATUS").color(accent_rust).small());
+                        ui.label(format!("RAM sistema: {:.1} GB", used_ram_gb));
+                        ui.label("Motor: Safe Rust • LTO");
+                        ui.add_space(4.0);
+                        if ui.button("Liberar / Compactar RAM").clicked() {
+                            self.rust_status_msg = clean_ram_windows();
+                            self.ram_clean_count += 1;
+                            self.sys.refresh_memory();
+                        }
+                        ui.small(&self.rust_status_msg);
+                    });
+                    ui.add_space(4.0);
+                    ui.checkbox(&mut self.dnd_mode, "Modo No Molestar (DND)");
+                });
+            });
+
+        // PANEL CENTRAL
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(6.0);
+                match self.tab {
+                    Tab::Dashboard => {
+                        ui.heading("Dashboard — Monitor de Rendimiento");
+                        ui.add_space(10.0);
+                        ui.columns(3, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.label("CPU Actual");
+                                ui.heading(egui::RichText::new(format!("{:.1}%", cpu_usage)).color(accent_cyan));
+                                draw_mini_chart(ui, &self.cpu_history, accent_cyan, 55.0);
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.label("RAM del Sistema");
+                                ui.heading(egui::RichText::new(format!("{:.1} / {:.1} GB", used_ram_gb, total_ram_gb)).color(accent_rust));
+                                draw_mini_chart(ui, &self.ram_history, accent_rust, 55.0);
+                            });
+                            ios_card(&mut cols[2], self.theme, |ui| {
+                                ui.label("Turbo Boost (Rust)");
+                                ui.checkbox(&mut self.turbo_boost, if self.turbo_boost { "ACTIVO" } else { "Inactivo" });
+                                ui.checkbox(&mut self.overclock_dinamico, "Overclock Dinámico");
+                                ui.checkbox(&mut self.lock_refresh_144hz, "Fijar 144 Hz");
+                                ui.add_space(6.0);
+                                if ui.button("Optimización en 1 Clic").clicked() {
+                                    self.turbo_boost = true;
+                                    self.direct_kernel = true;
+                                    let _ = set_process_priority_windows(true);
+                                    self.rust_status_msg = clean_ram_windows();
+                                    self.ram_clean_count += 1;
+                                }
+                            });
+                        });
+                    }
+                    Tab::EstadoJuego => {
+                        ui.heading("Estado de Juego y Sesión Activa");
+                        ui.label("Resumen en tiempo real de tu tiempo de uso y rendimiento acumulado.");
+                        ui.add_space(10.0);
+                        ui.columns(3, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.label("Tiempo en la App (Total)");
+                                ui.heading(egui::RichText::new(format_duration(app_elapsed)).color(accent_green));
+                                ui.small(format!("Sesión actual: {}", format_duration(session_elapsed)));
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.label("Estado del Modo Juego");
+                                let (txt, col) = if self.turbo_boost {
+                                    ("OPTIMIZADO • ACTIVO", accent_green)
+                                } else {
+                                    ("MODO ESTÁNDAR", Color32::GRAY)
+                                };
+                                ui.heading(egui::RichText::new(txt).size(15.0).color(col));
+                                ui.small(format!("Perfil: {}", self.profile_name()));
+                            });
+                            ios_card(&mut cols[2], self.theme, |ui| {
+                                ui.label("Tiempo de PC encendido");
+                                ui.heading(egui::RichText::new(format_duration(pc_uptime)).color(accent_cyan));
+                                ui.small(format!("Procesos activos: {}", process_count));
+                            });
+                        });
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.strong("ESTADÍSTICAS DE RENDIMIENTO DE LA SESIÓN");
+                                ui.add_space(6.0);
+                                ui.label(format!("• CPU Promedio: {:.1}%", cpu_avg));
+                                ui.label(format!("• Pico máximo de CPU: {:.1}%", self.cpu_peak));
+                                ui.label(format!("• Pico máximo de RAM: {:.2} / {:.1} GB", self.ram_peak_gb, total_ram_gb));
+                                ui.label(format!("• Limpiezas de RAM ejecutadas: {}", self.ram_clean_count));
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.strong("CONTROLES RÁPIDOS DE SESIÓN");
+                                ui.add_space(6.0);
+                                ui.label(format!("• Modo No Molestar (DND): {}", if self.dnd_mode { "Activo" } else { "Inactivo" }));
+                                ui.label(format!("• Prioridad Alta (Kernel): {}", if self.direct_kernel { "Activa" } else { "Normal" }));
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    if ui.button("Reiniciar estadísticas").clicked() {
+                                        self.session_reset = Instant::now();
+                                        self.cpu_sum = 0.0;
+                                        self.cpu_samples = 0;
+                                        self.cpu_peak = cpu_usage;
+                                        self.ram_peak_gb = used_ram_gb;
+                                        self.ram_clean_count = 0;
+                                    }
+                                    if ui.button("Optimizar ahora").clicked() {
+                                        self.rust_status_msg = clean_ram_windows();
+                                        self.ram_clean_count += 1;
+                                        self.sys.refresh_memory();
+                                    }
+                                });
+                            });
+                        });
+                    }
+                    Tab::MotorRust => {
+                        ui.heading("Motor Rust & Optimización — Núcleo Nativo");
+                        ui.label("Configuración de bajo nivel conectada a llamadas reales de Windows.");
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.strong("GESTIÓN DE MEMORIA (ZERO GC)");
+                                ui.add_space(6.0);
+                                if ui.checkbox(&mut self.zero_gc_active, "Zero Garbage Collection [Límite de búfer]").changed() {
+                                    self.cpu_history.shrink_to_fit();
+                                    self.ram_history.shrink_to_fit();
+                                    self.rust_status_msg = if self.zero_gc_active {
+                                        "Búferes internos compactados".to_string()
+                                    } else {
+                                        "Búferes internos ampliados".to_string()
+                                    };
+                                }
+                                ui.checkbox(&mut self.pause_bg_threads, "Limpieza agresiva de procesos en segundo plano");
+                                ui.add_space(8.0);
+                                if ui.button("Forzar Compactación de RAM").clicked() {
+                                    self.rust_status_msg = clean_ram_windows();
+                                    self.ram_clean_count += 1;
+                                    self.sys.refresh_memory();
+                                }
+                                ui.small(&self.rust_status_msg);
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.strong("TECNOLOGÍAS DE BAJO NIVEL");
+                                ui.add_space(6.0);
+                                if ui.checkbox(&mut self.zero_copy_net, "Optimización TCP de Red (Admin)").changed() {
+                                    self.rust_status_msg = toggle_network_optimization(self.zero_copy_net);
+                                }
+                                if ui.checkbox(&mut self.direct_kernel, "Direct Kernel Scheduling (Prioridad ALTA)").changed() {
+                                    self.rust_status_msg = set_process_priority_windows(self.direct_kernel);
+                                }
+                                ui.add_space(4.0);
+                                ui.strong("Instrucciones SIMD del CPU:");
+                                ui.small(&self.simd_detected_info);
+                            });
+                        });
+                        ui.add_space(10.0);
+                        ios_card(ui, self.theme, |ui| {
+                            ui.strong("PERFIL DEL MOTOR RUST");
+                            ui.horizontal(|ui| {
+                                if ui.selectable_value(&mut self.rust_profile, RustProfile::UltraLigero, "Ultra-Ligero (2s)").clicked() {
+                                    self.direct_kernel = false;
+                                    self.rust_status_msg = set_process_priority_windows(false);
+                                }
+                                if ui.selectable_value(&mut self.rust_profile, RustProfile::Equilibrado, "Equilibrado (1s)").clicked() {
+                                    self.direct_kernel = false;
+                                    self.rust_status_msg = set_process_priority_windows(false);
+                                }
+                                if ui.selectable_value(&mut self.rust_profile, RustProfile::TurboRust, "Turbo Rust (0.5s)").clicked() {
+                                    self.direct_kernel = true;
+                                    self.rust_status_msg = set_process_priority_windows(true);
+                                }
+                            });
+                        });
+                    }
+                    Tab::RendimientoTurbo => {
+                        ui.heading("Rendimiento y Turbo");
+                        ui.label("Planes de energía reales de Windows y política térmica.");
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.strong("PLAN DE ENERGÍA DEL SISTEMA");
+                                ui.add_space(6.0);
+                                if ui.checkbox(&mut self.high_perf_plan, "Activar Plan de Alto Rendimiento (powercfg)").changed() {
+                                    self.rust_status_msg = set_power_plan_windows(self.high_perf_plan);
+                                }
+                                ui.checkbox(&mut self.turbo_boost, "Modo Turbo Boost");
+                                ui.checkbox(&mut self.overclock_dinamico, "Overclock Dinámico");
+                                ui.checkbox(&mut self.lock_refresh_144hz, "Fijar 144 Hz");
+                                ui.small(&self.rust_status_msg);
+                            });
+                            ios_card(&mut cols[1], self.theme, |ui| {
+                                ui.strong("CURVA DE VENTILACIÓN (POLÍTICA TÉRMICA)");
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_value(&mut self.fan_curve, FanCurve::Silencioso, "Silencioso").clicked() {
+                                        self.cooling_status_msg = apply_cooling_policy_windows(false);
+                                    }
+                                    if ui.selectable_value(&mut self.fan_curve, FanCurve::Equilibrado, "Equilibrado").clicked() {
+                                        self.cooling_status_msg = apply_cooling_policy_windows(true);
+                                    }
+                                    if ui.selectable_value(&mut self.fan_curve, FanCurve::TurboPro, "Turbo Pro").clicked() {
+                                        self.cooling_status_msg = apply_cooling_policy_windows(true);
+                                    }
+                                });
+                                ui.small(&self.cooling_status_msg);
+                                ui.add_space(6.0);
+                                ui.label(format!("CPU Actual: {:.1}%", cpu_usage));
+                                draw_mini_chart(ui, &self.cpu_history, accent_cyan, 60.0);
+                            });
+                        });
+                    }
+                    Tab::Red => {
+                        ui.heading("Red y Baja Latencia (QoS)");
+                        ui.add_space(10.0);
+                        ios_card(ui, self.theme, |ui| {
+                            ui.label("Prioridad de ancho de banda para el juego:");
+                            ui.add(egui::Slider::new(&mut self.qos_game_priority, 50.0..=100.0).suffix("%"));
+                            ui.add_space(6.0);
+                            ui.checkbox(&mut self.route_accel, "Aceleración de ruta de servidores");
+                            ui.checkbox(&mut self.block_downloads, "Bloqueo de descargas en segundo plano");
+                            if ui.checkbox(&mut self.zero_copy_net, "Optimización TCP de Red (Admin)").changed() {
+                                self.net_status_msg = toggle_network_optimization(self.zero_copy_net);
+                            }
+                            ui.add_space(8.0);
+                            if ui.button("Vaciar Caché DNS (ipconfig /flushdns)").clicked() {
+                                self.net_status_msg = flush_dns_windows();
+                            }
+                            ui.small(&self.net_status_msg);
+                        });
+                    }
+                    Tab::Audio => {
+                        ui.heading("Audio y Multimedia Integrado");
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            ios_card(&mut cols[0], self.theme, |ui| {
+                                ui.strong("ECUALIZADOR DE 7 BANDAS");
+    

@@ -62,13 +62,16 @@ struct GameProApp {
     session_reset: Instant,
     last_refresh: Instant,
     last_auto_clean: Instant,
+    last_hotkey: Instant,
     cpu_history: VecDeque<f32>,
     ram_history: VecDeque<f32>,
+    // Estadísticas de sesión
     cpu_sum: f64,
     cpu_samples: u64,
     cpu_peak: f32,
     ram_peak_gb: f64,
     ram_clean_count: u32,
+    // Motor Rust
     turbo_boost: bool,
     overclock_dinamico: bool,
     zero_gc_active: bool,
@@ -78,13 +81,17 @@ struct GameProApp {
     pause_bg_threads: bool,
     rust_profile: RustProfile,
     rust_status_msg: String,
+    // Rendimiento y Turbo
     fan_curve: FanCurve,
     high_perf_plan: bool,
     lock_refresh_144hz: bool,
+    cooling_status_msg: String,
+    // Red (QoS)
     qos_game_priority: f32,
     route_accel: bool,
     block_downloads: bool,
     net_status_msg: String,
+    // Audio y Multimedia
     eq_preset: EqPreset,
     eq_bands: [f32; 7],
     vol_game: f32,
@@ -94,15 +101,19 @@ struct GameProApp {
     smart_noise_gate: bool,
     duck_on_voice: bool,
     media_playing: bool,
+    // Captura y Replay
     mini_overlay: bool,
     ultra_light_rec: bool,
     rec_fps: u32,
     clips_path: String,
+    capture_status_msg: String,
+    // Biblioteca
     auto_apply_profile: bool,
     block_notifs: bool,
     games: Vec<GameEntry>,
     new_game_name: String,
     new_game_exe: String,
+    // Configuración General
     dnd_mode: bool,
     ui_scale: f32,
     auto_clean_30m: bool,
@@ -147,87 +158,25 @@ fn detect_simd_capabilities() -> String {
     }
 }
 
-impl Default for GameProApp {
-    fn default() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_all();
-        let now = Instant::now();
-        Self {
-            theme: Theme::Negro,
-            tab: Tab::Dashboard,
-            sys,
-            app_start: now,
-            session_reset: now,
-            last_refresh: now,
-            last_auto_clean: now,
-            cpu_history: VecDeque::from(vec![0.0; 45]),
-            ram_history: VecDeque::from(vec![0.0; 45]),
-            cpu_sum: 0.0,
-            cpu_samples: 0,
-            cpu_peak: 0.0,
-            ram_peak_gb: 0.0,
-            ram_clean_count: 0,
-            turbo_boost: true,
-            overclock_dinamico: true,
-            zero_gc_active: true,
-            zero_copy_net: false,
-            simd_detected_info: detect_simd_capabilities(),
-            direct_kernel: false,
-            pause_bg_threads: true,
-            rust_profile: RustProfile::Equilibrado,
-            rust_status_msg: "Motor Rust listo".to_string(),
-            fan_curve: FanCurve::TurboPro,
-            high_perf_plan: false,
-            lock_refresh_144hz: true,
-            qos_game_priority: 90.0,
-            route_accel: true,
-            block_downloads: true,
-            net_status_msg: "Estable • 0.0% pérdida".to_string(),
-            eq_preset: EqPreset::FpsPasos,
-            eq_bands: [0.0, 2.0, -1.0, -2.0, 2.5, 5.0, 3.0],
-            vol_game: 80.0,
-            vol_discord: 20.0,
-            vol_media: 40.0,
-            noise_suppression: true,
-            smart_noise_gate: true,
-            duck_on_voice: true,
-            media_playing: false,
-            mini_overlay: true,
-            ultra_light_rec: false,
-            rec_fps: 60,
-            clips_path: "C:\\Videos\\GamePro\\Clips".to_string(),
-            auto_apply_profile: true,
-            block_notifs: true,
-            games: vec![
-                GameEntry {
-                    name: "Cyberpunk 2077".to_string(),
-                    profile: "Rendimiento Máximo".to_string(),
-                    exe_path: "".to_string(),
-                },
-                GameEntry {
-                    name: "Valorant".to_string(),
-                    profile: "Baja Latencia".to_string(),
-                    exe_path: "".to_string(),
-                },
-                GameEntry {
-                    name: "Apex Legends".to_string(),
-                    profile: "Equilibrado".to_string(),
-                    exe_path: "".to_string(),
-                },
-            ],
-            new_game_name: String::new(),
-            new_game_exe: String::new(),
-            dnd_mode: true,
-            ui_scale: 1.0,
-            auto_clean_30m: true,
-            start_with_windows: false,
-            glass_transparency: true,
-            temp_alert_85c: true,
-            bg_fps_limit: 30,
-            hotkey_turbo: "Ctrl + Alt + T".to_string(),
-            hotkey_clip: "Ctrl + Alt + R".to_string(),
-            hotkey_overlay: "Ctrl + Alt + O".to_string(),
-        }
+/// Envía comandos multimedia reales a Windows (Spotify, YouTube Music, Apple Music, etc.)
+#[cfg(target_os = "windows")]
+fn send_media_key(vk_code: u8) {
+    unsafe {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+        keybd_event(vk_code, 0, 0, 0);
+        keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+/// Detecta si el usuario presiona Ctrl + Alt + [Tecla] aunque el juego esté encima
+#[cfg(target_os = "windows")]
+fn is_hotkey_pressed(vk_letter: i32) -> bool {
+    unsafe {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        let ctrl = (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0;
+        let alt = (GetAsyncKeyState(0x12) as u16 & 0x8000) != 0;
+        let key = (GetAsyncKeyState(vk_letter) as u16 & 0x8000) != 0;
+        ctrl && alt && key
     }
 }
 
@@ -371,6 +320,164 @@ fn set_power_plan_windows(high_perf: bool) -> String {
     }
 }
 
+fn apply_cooling_policy_windows(turbo: bool) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        let mode = if turbo { "1" } else { "0" };
+        let _ = Command::new("powercfg")
+            .args([
+                "/SETACVALUEINDEX",
+                "SCHEME_CURRENT",
+                "SUB_PROCESSOR",
+                "SYSCOOLPOL",
+                mode,
+            ])
+            .status();
+        let _ = Command::new("powercfg")
+            .args(["/SETACTIVE", "SCHEME_CURRENT"])
+            .status();
+        if turbo {
+            "Política térmica: ACTIVA (máxima refrigeración)".to_string()
+        } else {
+            "Política térmica: PASIVA (silencioso)".to_string()
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = turbo;
+        "Política térmica disponible solo en Windows".to_string()
+    }
+}
+
+fn save_instant_clip_windows(clips_path: &str, fps: u32) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::fs::create_dir_all(clips_path);
+        let out_file = format!(
+            "{}\\clip_{}.mp4",
+            clips_path.trim_end_matches('\\'),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        );
+        let res = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "gdigrab",
+                "-framerate",
+                &fps.to_string(),
+                "-t",
+                "30",
+                "-i",
+                "desktop",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                &out_file,
+            ])
+            .spawn();
+        match res {
+            Ok(_) => format!("Grabando clip de 30s en {}", out_file),
+            Err(_) => "Instala ffmpeg para grabar MP4 o usa Win+Alt+G".to_string(),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (clips_path, fps);
+        "Grabación disponible solo en Windows".to_string()
+    }
+}
+
+impl Default for GameProApp {
+    fn default() -> Self {
+        let mut sys = System::new_all();
+        sys.refresh_all();
+        let now = Instant::now();
+        Self {
+            theme: Theme::Negro,
+            tab: Tab::Dashboard,
+            sys,
+            app_start: now,
+            session_reset: now,
+            last_refresh: now,
+            last_auto_clean: now,
+            last_hotkey: now,
+            cpu_history: VecDeque::from(vec![0.0; 45]),
+            ram_history: VecDeque::from(vec![0.0; 45]),
+            cpu_sum: 0.0,
+            cpu_samples: 0,
+            cpu_peak: 0.0,
+            ram_peak_gb: 0.0,
+            ram_clean_count: 0,
+            turbo_boost: true,
+            overclock_dinamico: true,
+            zero_gc_active: true,
+            zero_copy_net: false,
+            simd_detected_info: detect_simd_capabilities(),
+            direct_kernel: false,
+            pause_bg_threads: true,
+            rust_profile: RustProfile::Equilibrado,
+            rust_status_msg: "Motor Rust listo".to_string(),
+            fan_curve: FanCurve::TurboPro,
+            high_perf_plan: false,
+            lock_refresh_144hz: true,
+            cooling_status_msg: "Política térmica lista".to_string(),
+            qos_game_priority: 90.0,
+            route_accel: true,
+            block_downloads: true,
+            net_status_msg: "Estable • 0.0% pérdida".to_string(),
+            eq_preset: EqPreset::FpsPasos,
+            eq_bands: [0.0, 2.0, -1.0, -2.0, 2.5, 5.0, 3.0],
+            vol_game: 80.0,
+            vol_discord: 20.0,
+            vol_media: 40.0,
+            noise_suppression: true,
+            smart_noise_gate: true,
+            duck_on_voice: true,
+            media_playing: false,
+            mini_overlay: false,
+            ultra_light_rec: false,
+            rec_fps: 60,
+            clips_path: "C:\\Videos\\GamePro\\Clips".to_string(),
+            capture_status_msg: "Listo para capturar".to_string(),
+            auto_apply_profile: true,
+            block_notifs: true,
+            games: vec![
+                GameEntry {
+                    name: "Cyberpunk 2077".to_string(),
+                    profile: "Rendimiento Máximo".to_string(),
+                    exe_path: "".to_string(),
+                },
+                GameEntry {
+                    name: "Valorant".to_string(),
+                    profile: "Baja Latencia".to_string(),
+                    exe_path: "".to_string(),
+                },
+                GameEntry {
+                    name: "Apex Legends".to_string(),
+                    profile: "Equilibrado".to_string(),
+                    exe_path: "".to_string(),
+                },
+            ],
+            new_game_name: String::new(),
+            new_game_exe: String::new(),
+            dnd_mode: true,
+            ui_scale: 1.0,
+            auto_clean_30m: true,
+            start_with_windows: false,
+            glass_transparency: true,
+            temp_alert_85c: true,
+            bg_fps_limit: 30,
+            hotkey_turbo: "Ctrl + Alt + T".to_string(),
+            hotkey_clip: "Ctrl + Alt + R".to_string(),
+            hotkey_overlay: "Ctrl + Alt + O".to_string(),
+        }
+    }
+}
+
 fn ios_card<R>(
     ui: &mut egui::Ui,
     theme: Theme,
@@ -497,112 +604,29 @@ impl GameProApp {
 
 impl eframe::App for GameProApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Atajos de teclado globales en vivo (con cooldown de 0.4s)
+        #[cfg(target_os = "windows")]
+        if self.last_hotkey.elapsed().as_secs_f32() >= 0.4 {
+            if is_hotkey_pressed('T' as i32) {
+                self.turbo_boost = !self.turbo_boost;
+                self.rust_status_msg = set_process_priority_windows(self.turbo_boost);
+                self.last_hotkey = Instant::now();
+            } else if is_hotkey_pressed('O' as i32) {
+                self.mini_overlay = !self.mini_overlay;
+                self.last_hotkey = Instant::now();
+            } else if is_hotkey_pressed('K' as i32) {
+                self.rust_status_msg = clean_ram_windows();
+                self.ram_clean_count += 1;
+                self.last_hotkey = Instant::now();
+            } else if is_hotkey_pressed('R' as i32) {
+                self.capture_status_msg = save_instant_clip_windows(&self.clips_path, self.rec_fps);
+                self.last_hotkey = Instant::now();
+            }
+        }
+
         let interval = self.refresh_interval();
         if self.last_refresh.elapsed().as_secs_f32() >= interval {
             self.sys.refresh_cpu_all();
             self.sys.refresh_memory();
             let cpu = self.sys.global_cpu_usage();
-            let ram_gb = self.sys.used_memory() as f64 / 1_073_741_824.0;
-            let ram_pct = if self.sys.total_memory() > 0 {
-                (self.sys.used_memory() as f64 / self.sys.total_memory() as f64 * 100.0) as f32
-            } else {
-                0.0
-            };
-
-            self.cpu_sum += cpu as f64;
-            self.cpu_samples += 1;
-            if cpu > self.cpu_peak {
-                self.cpu_peak = cpu;
-            }
-            if ram_gb > self.ram_peak_gb {
-                self.ram_peak_gb = ram_gb;
-            }
-
-            let max_points = if self.zero_gc_active { 45 } else { 90 };
-            while self.cpu_history.len() >= max_points {
-                self.cpu_history.pop_front();
-            }
-            while self.ram_history.len() >= max_points {
-                self.ram_history.pop_front();
-            }
-            self.cpu_history.push_back(cpu);
-            self.ram_history.push_back(ram_pct);
-            self.last_refresh = Instant::now();
-        }
-
-        if self.auto_clean_30m && self.last_auto_clean.elapsed().as_secs() >= 1800 {
-            self.rust_status_msg = clean_ram_windows();
-            self.ram_clean_count += 1;
-            self.last_auto_clean = Instant::now();
-        }
-
-        ctx.request_repaint_after(Duration::from_secs_f32(interval));
-        self.apply_theme(ctx);
-
-        let used_ram_gb = self.sys.used_memory() as f64 / 1_073_741_824.0;
-        let total_ram_gb = self.sys.total_memory() as f64 / 1_073_741_824.0;
-        let cpu_usage = self.sys.global_cpu_usage();
-        let cpu_avg = if self.cpu_samples > 0 {
-            self.cpu_sum / self.cpu_samples as f64
-        } else {
-            0.0
-        };
-        let app_elapsed = self.app_start.elapsed().as_secs();
-        let session_elapsed = self.session_reset.elapsed().as_secs();
-        let pc_uptime = System::uptime();
-        let process_count = self.sys.processes().len();
-
-        let accent_rust = Color32::from_rgb(240, 110, 45);
-        let accent_cyan = Color32::from_rgb(56, 189, 248);
-        let accent_green = Color32::from_rgb(52, 211, 153);
-
-        egui::TopBottomPanel::top("top_bar")
-            .exact_height(46.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.strong(egui::RichText::new("GAME PRO").size(16.0).color(accent_rust));
-                    ui.label("• Rust Native Engine v2.8");
-                    ui.separator();
-                    ui.label(format!(
-                        "Sesión: {}  |  CPU: {:.1}%  |  RAM: {:.1}/{:.1} GB",
-                        format_duration(app_elapsed),
-                        cpu_usage,
-                        used_ram_gb,
-                        total_ram_gb
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.selectable_value(&mut self.theme, Theme::Gris, "Gris");
-                        ui.selectable_value(&mut self.theme, Theme::Blanco, "Blanco");
-                        ui.selectable_value(&mut self.theme, Theme::Negro, "Negro");
-                    });
-                });
-            });
-
-        egui::SidePanel::left("sidebar")
-            .resizable(false)
-            .exact_width(220.0)
-            .show(ctx, |ui| {
-                ui.add_space(10.0);
-                let items = [
-                    (Tab::Dashboard, "  Dashboard (Inicio)"),
-                    (Tab::EstadoJuego, "  Estado de Juego"),
-                    (Tab::MotorRust, "  Motor Rust & Optimización"),
-                    (Tab::RendimientoTurbo, "  Rendimiento y Turbo"),
-                    (Tab::Red, "  Red y Baja Latencia"),
-                    (Tab::Audio, "  Audio y Multimedia"),
-                    (Tab::Captura, "  Captura y Replay"),
-                    (Tab::Biblioteca, "  Biblioteca de Juegos"),
-                    (Tab::Configuracion, "  Configuración"),
-                ];
-                for (tab, label) in items {
-                    let selected = self.tab == tab;
-                    let btn = egui::SelectableLabel::new(selected, label);
-                    let resp = ui.add_sized([200.0, 30.0], btn);
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        self.tab = tab;
-                    }
-                    ui.add_space(2.0);
- 
+            let ram_gb = self.sys.used_memory() as f64 / 1_073_74

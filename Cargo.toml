@@ -1,0 +1,21 @@
+[package]
+name = "game_pro"
+version = "2.8.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.29"
+sysinfo = "0.31"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

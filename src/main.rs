@@ -776,7 +776,9 @@ impl eframe::App for GameProApp {
                             });
                             ios_card(&mut cols[2], self.theme, |ui| {
                                 ui.label("Turbo Boost (Rust)");
-                                ui.checkbox(&mut self.turbo_boost, if self.turbo_boost { "ACTIVO" } else { "Inactivo" });
+                              let turbo_label = if self.turbo_boost { "ACTIVO" } else { "Inactivo" };
+ui.checkbox(&mut self.turbo_boost, turbo_label);
+                            
                                 ui.checkbox(&mut self.overclock_dinamico, "Overclock Dinámico");
                                 ui.checkbox(&mut self.lock_refresh_144hz, "Fijar 144 Hz");
                                 ui.add_space(6.0);

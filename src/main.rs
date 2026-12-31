@@ -1,3 +1,4 @@
+mod style;
 #![windows_subsystem = "windows"]
 
 use eframe::egui::{self, Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};

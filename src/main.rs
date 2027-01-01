@@ -445,10 +445,9 @@ impl eframe::App for GameProApp {
         ctx.set_pixels_per_point(self.ui_scale);
 
         let accent = Color32::from_rgb(249, 136, 42);
-        let bg_fill = match self.theme {
-            Theme::Negro => Color32::from_rgb(16, 12, 24),
-            Theme::Blanco => Color32::from_rgb(240, 242, 248),
-            Theme::Gris => Color32::from_rgb(44, 46, 56),
+        let bg_fill = match self.theme {        let t_idx = match self.theme { Theme::Negro => 0, Theme::Blanco => 1, Theme::Gris => 2 };
+        style::apply_ios_style(ctx, t_idx, accent, bg_fill);
+        fondo::draw_animated_bg(ctx, ctx.input(|i| i.time), t_idx);
         };
        let t_idx = match self.theme { Theme::Negro => 0, Theme::Blanco => 1, Theme::Gris => 2 };
 style::apply_ios_style(ctx, t_idx, accent, bg_fill);

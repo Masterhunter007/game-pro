@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 include!(concat!(env!("OUT_DIR"), "/auto_extras.rs"));
 mod style;
+mod fondo;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
 use std::collections::VecDeque;

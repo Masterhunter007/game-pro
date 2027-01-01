@@ -1,5 +1,5 @@
-mod style;
 #![windows_subsystem = "windows"]
+mod style;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
 use std::collections::VecDeque;
@@ -449,12 +449,9 @@ impl eframe::App for GameProApp {
             Theme::Blanco => Color32::from_rgb(240, 242, 248),
             Theme::Gris => Color32::from_rgb(44, 46, 56),
         };
-        let mut visuals = if self.theme == Theme::Blanco { egui::Visuals::light() } else { egui::Visuals::dark() };
-        visuals.panel_fill = bg_fill;
-        visuals.widgets.inactive.rounding = Rounding::same(10.0);
-        visuals.widgets.hovered.rounding = Rounding::same(10.0);
-        ctx.set_visuals(visuals);
-
+       let t_idx = match self.theme { Theme::Negro => 0, Theme::Blanco => 1, Theme::Gris => 2 };
+style::apply_ios_style(ctx, t_idx, accent, bg_fill);
+        
         let cpu_pct = self.sys.global_cpu_usage();
         let ram_gb = self.sys.used_memory() as f64 / 1_073_741_824.0;
         let cpu_avg = if self.cpu_samples > 0 { self.cpu_sum / self.cpu_samples as f64 } else { 0.0 };

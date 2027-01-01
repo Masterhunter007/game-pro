@@ -1,7 +1,6 @@
 #![windows_subsystem = "windows"]
 include!(concat!(env!("OUT_DIR"), "/auto_extras.rs"));
 mod style;
-mod fondo;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
 use std::collections::VecDeque;
@@ -515,7 +514,7 @@ style::apply_ios_style(ctx, t_idx, accent, bg_fill);
         });
 
         // CONTENIDO PRINCIPAL
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(10.0);
                 match self.tab {

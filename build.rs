@@ -2,18 +2,21 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
-    let extras_dir = Path::new("src/extras");
-    let _ = fs::create_dir_all(extras_dir);
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let extras_dir = Path::new(&manifest_dir).join("src").join("extras");
+    let _ = fs::create_dir_all(&extras_dir);
 
     let mut mods = String::new();
-    if let Ok(entries) = fs::read_dir(extras_dir) {
+    if let Ok(entries) = fs::read_dir(&extras_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("rs") {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    // Convierte la ruta a formato seguro para Windows (/)
+                    let full_path = path.to_string_lossy().replace('\\', "/");
                     mods.push_str(&format!(
-                        "#[path = \"{}/{}.rs\"]\npub mod {};\n",
-                        "extras", stem, stem
+                        "#[path = \"{}\"]\npub mod {};\n",
+                        full_path, stem
                     ));
                 }
             }
